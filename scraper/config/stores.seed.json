@@ -1,4 +1,4 @@
-﻿[
+[
   { "name": "2d6", "root_url": "https://www.cafe2d6.cl/", "platform": "custom", "parser_config": {} },
   { "name": "Aldea Juegos", "root_url": "https://www.aldeajuegos.cl/", "platform": "custom", "parser_config": {} },
   { "name": "Araucania", "root_url": "https://araucaniagaming.cl/", "platform": "custom", "parser_config": {} },

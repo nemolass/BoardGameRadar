@@ -1,4 +1,4 @@
-﻿import json
+import json
 import os
 from pathlib import Path
 import httpx
@@ -21,7 +21,7 @@ def rest_headers(service_key: str) -> dict[str, str]:
 
 def seed_stores(client: httpx.Client, base_url: str, headers: dict[str, str]) -> list[dict]:
     seed_path = ROOT / "config" / "stores.seed.json"
-    stores = json.loads(seed_path.read_text(encoding="utf-8"))
+    stores = json.loads(seed_path.read_text(encoding="utf-8-sig"))
     payload = [
         {
             "name": s["name"],
