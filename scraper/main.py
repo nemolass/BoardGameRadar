@@ -82,6 +82,20 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
     return created.json()[0]
 
 
+def insert_price_history(client: httpx.Client, base_url: str, headers: dict[str, str], listing_id: str, price: float, in_stock: bool) -> None:
+    payloads = [
+        {"listing_id": listing_id, "price": price, "in_stock": in_stock},
+        {"listing_id": listing_id, "price": price},
+    ]
+    last_err = None
+    for body in payloads:
+        res = client.post(f"{base_url}/rest/v1/price_history", headers=headers, json=body)
+        if res.status_code < 300:
+            return
+        last_err = f"{res.status_code} {res.text}"
+    raise RuntimeError(f"price_history insert failed: {last_err}")
+
+
 def main() -> None:
     supabase_url = os.environ["SUPABASE_URL"].rstrip("/")
     service_key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
@@ -114,6 +128,7 @@ def main() -> None:
                 continue
 
             print(f"[OK] {store['name']} ({platform}): {len(items)} productos")
+            history_warned = False
             for item in items:
                 if item.price <= 0 or not item.title:
                     continue
@@ -137,21 +152,15 @@ def main() -> None:
                     },
                 )
                 listing_res.raise_for_status()
-                listing = listing_res.json()[0]
+                rows = listing_res.json()
+                listing_id = rows[0]["id"] if rows else None
 
-                client.post(
-                    f"{supabase_url}/rest/v1/price_history",
-                    headers={
-                        "apikey": headers["apikey"],
-                        "Authorization": headers["Authorization"],
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "listing_id": listing["id"],
-                        "price": item.price,
-                        "in_stock": item.in_stock,
-                    },
-                ).raise_for_status()
+                if listing_id and not history_warned:
+                    try:
+                        insert_price_history(client, supabase_url, headers, listing_id, item.price, item.in_stock)
+                    except Exception as exc:
+                        print(f"[WARN] {store['name']} price_history omitido: {exc}")
+                        history_warned = True
 
 
 if __name__ == "__main__":
