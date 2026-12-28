@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import httpx
 
-from connectors.shopify import ShopifyConnector
+from connectors import PrestaShopConnector, ShopifyConnector, WooCommerceConnector
 from deal_engine import classify_deal
 from normalizer import slugify_game
 
@@ -62,7 +62,7 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
             client.patch(
                 f"{base_url}/rest/v1/games?id=eq.{game['id']}",
                 headers=headers,
-                json={"all_time_low_price": price},
+                json={"all_time_low_price": price, "all_time_low_at": "now()"},
             ).raise_for_status()
             game["all_time_low_price"] = price
         return game
@@ -75,6 +75,7 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
             "title": title,
             "language": language,
             "all_time_low_price": price if price > 0 else None,
+            "all_time_low_at": "now()" if price > 0 else None,
         },
     )
     created.raise_for_status()
@@ -88,7 +89,11 @@ def main() -> None:
     shard_total = max(1, int(os.environ.get("SHARD_TOTAL", "1")))
 
     headers = rest_headers(service_key)
-    shopify = ShopifyConnector()
+    connectors = {
+        "shopify": ShopifyConnector(),
+        "woocommerce": WooCommerceConnector(),
+        "prestashop": PrestaShopConnector(),
+    }
 
     with httpx.Client(timeout=30.0) as client:
         stores = seed_stores(client, supabase_url, headers)
@@ -97,19 +102,20 @@ def main() -> None:
 
         for store in shard_stores:
             platform = store.get("platform", "custom")
-            if platform != "shopify":
+            connector = connectors.get(platform)
+            if not connector:
                 print(f"[SKIP] {store['name']} (platform={platform})")
                 continue
 
             try:
-                items = shopify.fetch_items(store["root_url"], store.get("parser_config") or {})
+                items = connector.fetch_items(store["root_url"], store.get("parser_config") or {})
             except Exception as exc:
                 print(f"[ERR] {store['name']}: {exc}")
                 continue
 
-            print(f"[OK] {store['name']}: {len(items)} productos")
+            print(f"[OK] {store['name']} ({platform}): {len(items)} productos")
             for item in items:
-                if item.price <= 0:
+                if item.price <= 0 or not item.title:
                     continue
                 game = upsert_game(client, supabase_url, headers, item.title, item.language, item.price)
                 pct, tier = classify_deal(item.price, game.get("all_time_low_price"))
@@ -131,6 +137,21 @@ def main() -> None:
                     },
                 )
                 listing_res.raise_for_status()
+                listing = listing_res.json()[0]
+
+                client.post(
+                    f"{supabase_url}/rest/v1/price_history",
+                    headers={
+                        "apikey": headers["apikey"],
+                        "Authorization": headers["Authorization"],
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "listing_id": listing["id"],
+                        "price": item.price,
+                        "in_stock": item.in_stock,
+                    },
+                ).raise_for_status()
 
 
 if __name__ == "__main__":

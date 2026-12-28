@@ -1,0 +1,440 @@
+[
+  {
+    "name": "2d6",
+    "root_url": "https://www.cafe2d6.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "shopify",
+    "html_status": 200,
+    "evidence": [
+      "html_shopify"
+    ]
+  },
+  {
+    "name": "Aldea Juegos",
+    "root_url": "https://www.aldeajuegos.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Araucania",
+    "root_url": "https://araucaniagaming.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Aukinko",
+    "root_url": "https://aukinkochile.com/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Boveda del Mago",
+    "root_url": "https://www.labovedadelmago.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Caramba",
+    "root_url": "https://caramba.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "shopify",
+    "html_status": 200,
+    "evidence": [
+      "html_shopify"
+    ]
+  },
+  {
+    "name": "Cartones Pesados",
+    "root_url": "https://cartonespesados.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Catron",
+    "root_url": "https://www.catronjuegos.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Chile Boardgames",
+    "root_url": "https://chileboardgames.com/",
+    "previous_platform": "custom",
+    "detected_platform": "shopify",
+    "html_status": 200,
+    "evidence": [
+      "html_shopify"
+    ]
+  },
+  {
+    "name": "Clever Toys",
+    "root_url": "https://www.clevertoys.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "DeMente",
+    "root_url": "https://dementegames.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Devir",
+    "root_url": "https://devir.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Diverti",
+    "root_url": "https://www.diverti.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Donde Juego",
+    "root_url": "https://dondejuego.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Dr Juegos",
+    "root_url": "https://www.drjuegos.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "prestashop",
+    "html_status": 200,
+    "evidence": [
+      "html_prestashop"
+    ]
+  },
+  {
+    "name": "El Dado",
+    "root_url": "https://eldado.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Enroque",
+    "root_url": "https://juegosenroque.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "shopify",
+    "html_status": 200,
+    "evidence": [
+      "html_shopify"
+    ]
+  },
+  {
+    "name": "EntreJuegos",
+    "root_url": "https://www.entrejuegos.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 403,
+    "evidence": []
+  },
+  {
+    "name": "Flexo Games",
+    "root_url": "https://www.flexogames.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "shopify",
+    "html_status": 200,
+    "evidence": [
+      "html_shopify"
+    ]
+  },
+  {
+    "name": "Game of magic",
+    "root_url": "https://www.gameofmagictienda.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Gato Arcano",
+    "root_url": "https://gatoarcano.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Guild Dreams",
+    "root_url": "https://www.guildreams.com/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Juguemos Otra",
+    "root_url": "https://www.juguemosotra.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Jugones",
+    "root_url": "https://www.jugones.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Kingo",
+    "root_url": "https://elkingo.com/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "La Fortaleza",
+    "root_url": "https://www.lafortalezapuq.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "La Loseta",
+    "root_url": "https://laloseta.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Lautaro",
+    "root_url": "https://www.lautarojuegos.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "LudiPuerto",
+    "root_url": "https://www.ludipuerto.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Ludopalooza",
+    "root_url": "https://ludopalooza.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "shopify",
+    "html_status": 200,
+    "evidence": [
+      "html_shopify"
+    ]
+  },
+  {
+    "name": "Magic Sur",
+    "root_url": "https://www.magicsur.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 202,
+    "evidence": []
+  },
+  {
+    "name": "Mesa de Varas",
+    "root_url": "https://lamesadevaras.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Mirzu",
+    "root_url": "https://mirzu.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Patio Geek",
+    "root_url": "https://www.elpatiogeek.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "shopify",
+    "html_status": 200,
+    "evidence": [
+      "html_shopify"
+    ]
+  },
+  {
+    "name": "Piedra Bruja",
+    "root_url": "https://piedrabruja.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "shopify",
+    "html_status": 200,
+    "evidence": [
+      "html_shopify"
+    ]
+  },
+  {
+    "name": "Planeta loZ",
+    "root_url": "https://www.planetaloz.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "PlayCenter",
+    "root_url": "https://playcenter.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Revaruk",
+    "root_url": "https://revaruk.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Rivendel",
+    "root_url": "https://www.rivendelelconcilio.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "Shivano",
+    "root_url": "https://shivano.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "prestashop",
+    "html_status": 200,
+    "evidence": [
+      "html_prestashop"
+    ]
+  },
+  {
+    "name": "Spells",
+    "root_url": "https://spells.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Taka no Dan",
+    "root_url": "https://takanodan.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "shopify",
+    "html_status": 200,
+    "evidence": [
+      "html_shopify"
+    ]
+  },
+  {
+    "name": "Tertulia",
+    "root_url": "https://tertulia.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Top 8",
+    "root_url": "https://www.top8.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "UpDown",
+    "root_url": "https://www.updown.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "html_woocommerce"
+    ]
+  },
+  {
+    "name": "Vortex",
+    "root_url": "https://vortexjuegos.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "woocommerce",
+    "html_status": 200,
+    "evidence": [
+      "wc_store_api=5"
+    ]
+  },
+  {
+    "name": "Vudu Gaming",
+    "root_url": "https://www.vudugaming.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 200,
+    "evidence": []
+  },
+  {
+    "name": "WePlay",
+    "root_url": "https://www.weplay.cl/",
+    "previous_platform": "custom",
+    "detected_platform": "custom",
+    "html_status": 403,
+    "evidence": []
+  }
+]
