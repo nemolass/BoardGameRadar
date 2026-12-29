@@ -194,7 +194,19 @@ def main() -> None:
     timeout = httpx.Timeout(connect=15.0, read=60.0, write=30.0, pool=30.0)
     with httpx.Client(timeout=timeout) as client:
         stores = seed_stores(client, supabase_url, headers)
-        shard_stores = [s for i, s in enumerate(stores) if i % shard_total == shard_index]
+        store_only = (os.environ.get("STORE_ONLY") or "").strip().lower()
+        excluded = {
+            x.strip().lower()
+            for x in (os.environ.get("EXCLUDE_STORES") or "").split(",")
+            if x.strip()
+        }
+        if store_only:
+            stores = [s for s in stores if (s.get("name") or "").strip().lower() == store_only]
+            shard_stores = stores
+        else:
+            if excluded:
+                stores = [s for s in stores if (s.get("name") or "").strip().lower() not in excluded]
+            shard_stores = [s for i, s in enumerate(stores) if i % shard_total == shard_index]
         print(f"Total tiendas activas: {len(stores)} | Shard {shard_index}/{shard_total}: {len(shard_stores)} tiendas", flush=True)
 
         for store in shard_stores:
