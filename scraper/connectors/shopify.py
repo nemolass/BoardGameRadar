@@ -1,4 +1,5 @@
-﻿import httpx
+﻿import time
+import httpx
 
 from .base import ScrapedItem
 
@@ -8,11 +9,15 @@ class ShopifyConnector:
         base = root_url.rstrip("/")
         items: list[ScrapedItem] = []
         page = 1
+        max_pages = int((config or {}).get("max_pages", 200))
         headers = {"User-Agent": "BoardGameRadar/1.0"}
 
         with httpx.Client(timeout=25.0, headers=headers) as client:
-            while page <= 20:
+            while page <= max_pages:
                 res = client.get(f"{base}/products.json", params={"limit": 250, "page": page})
+                if res.status_code == 429:
+                    time.sleep(float(res.headers.get("Retry-After", "2")))
+                    continue
                 if res.status_code != 200:
                     break
                 products = res.json().get("products", [])
@@ -43,6 +48,9 @@ class ShopifyConnector:
                             language="en" if ("ingles" in text_blob or "inglés" in text_blob or "english" in text_blob) else "es",
                         )
                     )
+
+                if len(products) < 250:
+                    break
                 page += 1
 
         return items
