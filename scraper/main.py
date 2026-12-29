@@ -83,17 +83,14 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
 
 
 def insert_price_history(client: httpx.Client, base_url: str, headers: dict[str, str], listing_id: str, price: float, in_stock: bool) -> None:
-    payloads = [
-        {"listing_id": listing_id, "price": price, "in_stock": in_stock},
-        {"listing_id": listing_id, "price": price},
-    ]
-    last_err = None
-    for body in payloads:
-        res = client.post(f"{base_url}/rest/v1/price_history", headers=headers, json=body)
-        if res.status_code < 300:
-            return
-        last_err = f"{res.status_code} {res.text}"
-    raise RuntimeError(f"price_history insert failed: {last_err}")
+    body = {
+        "listing_id": listing_id,
+        "price": price,
+        "in_stock": bool(in_stock),
+    }
+    res = client.post(f"{base_url}/rest/v1/price_history", headers=headers, json=body)
+    if res.status_code >= 300:
+        raise RuntimeError(f"price_history insert failed: {res.status_code} {res.text}")
 
 
 def main() -> None:
@@ -157,10 +154,10 @@ def main() -> None:
 
                 if listing_id and not history_warned:
                     try:
-                        insert_price_history(client, supabase_url, headers, listing_id, item.price, item.in_stock)
+                        insert_price_history(client, supabase_url, headers, listing_id, item.price, bool(item.in_stock))
                     except Exception as exc:
                         print(f"[WARN] {store['name']} price_history omitido: {exc}")
-                        history_warned = True
+                        pass
 
 
 if __name__ == "__main__":
