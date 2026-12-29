@@ -5,14 +5,10 @@ on:
     - cron: "0 9 * * *"
   workflow_dispatch:
 
-concurrency:
-  group: daily-scrape
-  cancel-in-progress: false
-
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -22,18 +18,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "httpx>=0.27,<1"
+      - run: pip install httpx
       - env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_TOTAL: "4"
-          PYTHONUNBUFFERED: "1"
-        shell: bash
-        run: python scraper/main.py 2>&1 | tee scrape-${{ matrix.shard }}.log
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: scrape-log-${{ matrix.shard }}
-          path: scrape-${{ matrix.shard }}.log
-          retention-days: 14
+          # Descomenta si tu tabla price_history ya tiene UNIQUE en esas columnas:
+          # PRICE_HISTORY_ON_CONFLICT: "listing_id,recorded_at"
+        run: python scraper/main.py
