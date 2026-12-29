@@ -22,6 +22,36 @@ def rest_headers(service_key: str, *, prefer: str = "resolution=merge-duplicates
     }
 
 
+def request_with_retry(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str],
+    json_payload: object = None,
+    params: dict | None = None,
+    retries: int = 4,
+    base_delay: float = 1.5,
+) -> httpx.Response:
+    last_exc: Exception | None = None
+    for attempt in range(retries):
+        try:
+            resp = client.request(method, url, headers=headers, json=json_payload, params=params)
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt < retries - 1:
+                time.sleep(base_delay * (2 ** attempt))
+                continue
+            return resp
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+            if attempt < retries - 1:
+                time.sleep(base_delay * (2 ** attempt))
+                continue
+            raise
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("request_with_retry exhausted without response")
+
+
 def seed_stores(client: httpx.Client, base_url: str, headers: dict[str, str]) -> list[dict]:
     seed_path = ROOT / "config" / "stores.seed.json"
     stores = json.loads(seed_path.read_text(encoding="utf-8-sig"))
@@ -35,16 +65,21 @@ def seed_stores(client: httpx.Client, base_url: str, headers: dict[str, str]) ->
         }
         for s in stores
     ]
-    res = client.post(
+    res = request_with_retry(
+        client,
+        "POST",
         f"{base_url}/rest/v1/stores?on_conflict=root_url",
         headers=headers,
-        json=payload,
+        json_payload=payload,
     )
     res.raise_for_status()
 
-    all_res = client.get(
+    read_headers = {"apikey": headers["apikey"], "Authorization": headers["Authorization"]}
+    all_res = request_with_retry(
+        client,
+        "GET",
         f"{base_url}/rest/v1/stores?is_active=eq.true&order=name.asc",
-        headers={"apikey": headers["apikey"], "Authorization": headers["Authorization"]},
+        headers=read_headers,
     )
     all_res.raise_for_status()
     return all_res.json()
@@ -52,21 +87,26 @@ def seed_stores(client: httpx.Client, base_url: str, headers: dict[str, str]) ->
 
 def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], title: str, language: str, price: float) -> dict:
     slug = slugify_game(title)
+    read_headers = {"apikey": headers["apikey"], "Authorization": headers["Authorization"]}
     cached = GAME_CACHE.get(slug)
     if cached is not None:
         low = cached.get("all_time_low_price")
         if price > 0 and (low is None or price < float(low)):
-            client.patch(
+            request_with_retry(
+                client,
+                "PATCH",
                 f"{base_url}/rest/v1/games?id=eq.{cached['id']}",
                 headers=headers,
-                json={"all_time_low_price": price, "all_time_low_at": "now()"},
+                json_payload={"all_time_low_price": price, "all_time_low_at": "now()"},
             ).raise_for_status()
             cached["all_time_low_price"] = price
         return cached
 
-    existing = client.get(
+    existing = request_with_retry(
+        client,
+        "GET",
         f"{base_url}/rest/v1/games?canonical_slug=eq.{slug}&select=id,all_time_low_price",
-        headers={"apikey": headers["apikey"], "Authorization": headers["Authorization"]},
+        headers=read_headers,
     )
     existing.raise_for_status()
     rows = existing.json()
@@ -74,19 +114,23 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
         game = rows[0]
         low = game.get("all_time_low_price")
         if price > 0 and (low is None or price < float(low)):
-            client.patch(
+            request_with_retry(
+                client,
+                "PATCH",
                 f"{base_url}/rest/v1/games?id=eq.{game['id']}",
                 headers=headers,
-                json={"all_time_low_price": price, "all_time_low_at": "now()"},
+                json_payload={"all_time_low_price": price, "all_time_low_at": "now()"},
             ).raise_for_status()
             game["all_time_low_price"] = price
         GAME_CACHE[slug] = game
         return game
 
-    created = client.post(
+    created = request_with_retry(
+        client,
+        "POST",
         f"{base_url}/rest/v1/games?on_conflict=canonical_slug",
         headers=headers,
-        json={
+        json_payload={
             "canonical_slug": slug,
             "title": title,
             "language": language,
@@ -116,7 +160,7 @@ def flush_price_history_batch(
     if on_conflict:
         url = f"{url}?on_conflict={on_conflict}"
 
-    res = client.post(url, headers=headers, json=rows)
+    res = request_with_retry(client, "POST", url, headers=headers, json_payload=rows)
     if 200 <= res.status_code < 300:
         return len(rows), 0, None
 
@@ -124,7 +168,7 @@ def flush_price_history_batch(
     skipped = 0
     last_err: str | None = f"{res.status_code} {res.text[:240]}"
     for row in rows:
-        r = client.post(url, headers=headers, json=row)
+        r = request_with_retry(client, "POST", url, headers=headers, json_payload=row)
         if 200 <= r.status_code < 300:
             inserted += 1
         else:
@@ -147,59 +191,69 @@ def main() -> None:
         "prestashop": PrestaShopConnector(),
     }
 
-    with httpx.Client(timeout=30.0) as client:
+    timeout = httpx.Timeout(connect=15.0, read=60.0, write=30.0, pool=30.0)
+    with httpx.Client(timeout=timeout) as client:
         stores = seed_stores(client, supabase_url, headers)
         shard_stores = [s for i, s in enumerate(stores) if i % shard_total == shard_index]
-        print(f"Total tiendas activas: {len(stores)} | Shard {shard_index}/{shard_total}: {len(shard_stores)} tiendas")
+        print(f"Total tiendas activas: {len(stores)} | Shard {shard_index}/{shard_total}: {len(shard_stores)} tiendas", flush=True)
 
         for store in shard_stores:
             t0 = time.monotonic()
             platform = store.get("platform", "custom")
             connector = connectors.get(platform)
             if not connector:
-                print(f"[SKIP] {store['name']} (platform={platform})")
+                print(f"[SKIP] {store['name']} (platform={platform})", flush=True)
                 continue
 
             try:
                 items = connector.fetch_items(store["root_url"], store.get("parser_config") or {})
             except Exception as exc:
-                print(f"[ERR] {store['name']} ({time.monotonic() - t0:.1f}s): {exc}")
+                print(f"[ERR] {store['name']} ({time.monotonic() - t0:.1f}s): {exc}", flush=True)
                 continue
 
-            print(f"[OK] {store['name']} ({platform}): {len(items)} productos")
+            print(f"[OK] {store['name']} ({platform}): {len(items)} productos", flush=True)
 
             pending_history: list[dict] = []
             history_inserted = 0
             history_skipped = 0
+            listings_failed = 0
             last_history_err: str | None = None
 
             for item in items:
                 if item.price <= 0 or not item.title:
                     continue
-                game = upsert_game(client, supabase_url, headers, item.title, item.language, item.price)
-                pct, tier = classify_deal(item.price, game.get("all_time_low_price"))
-                is_preorder_clean = bool(item.is_preorder) if item.is_preorder is not None else False
+                try:
+                    game = upsert_game(client, supabase_url, headers, item.title, item.language, item.price)
+                    pct, tier = classify_deal(item.price, game.get("all_time_low_price"))
+                    is_preorder_clean = bool(item.is_preorder) if item.is_preorder is not None else False
 
-                listing_res = client.post(
-                    f"{supabase_url}/rest/v1/listings?on_conflict=store_id,product_url",
-                    headers=headers,
-                    json={
-                        "game_id": game["id"],
-                        "store_id": store["id"],
-                        "product_url": item.product_url,
-                        "external_id": item.external_id,
-                        "current_price": item.price,
-                        "compare_at_price": item.compare_at_price,
-                        "in_stock": bool(item.in_stock),
-                        "is_preorder": is_preorder_clean,
-                        "is_listed_sale": bool(item.is_listed_sale),
-                        "discount_vs_low_pct": pct,
-                        "deal_tier": tier,
-                    },
-                )
-                listing_res.raise_for_status()
-                rows = listing_res.json()
-                listing_id = rows[0]["id"] if rows else None
+                    listing_res = request_with_retry(
+                        client,
+                        "POST",
+                        f"{supabase_url}/rest/v1/listings?on_conflict=store_id,product_url",
+                        headers=headers,
+                        json_payload={
+                            "game_id": game["id"],
+                            "store_id": store["id"],
+                            "product_url": item.product_url,
+                            "external_id": item.external_id,
+                            "current_price": item.price,
+                            "compare_at_price": item.compare_at_price,
+                            "in_stock": bool(item.in_stock),
+                            "is_preorder": is_preorder_clean,
+                            "is_listed_sale": bool(item.is_listed_sale),
+                            "discount_vs_low_pct": pct,
+                            "deal_tier": tier,
+                        },
+                    )
+                    listing_res.raise_for_status()
+                    rows = listing_res.json()
+                    listing_id = rows[0]["id"] if rows else None
+                except Exception as exc:
+                    listings_failed += 1
+                    if listings_failed <= 5:
+                        print(f"[WARN] {store['name']} listing omitido: {exc}", flush=True)
+                    continue
 
                 if listing_id:
                     pending_history.append(
@@ -239,10 +293,13 @@ def main() -> None:
                 pending_history.clear()
 
             elapsed = time.monotonic() - t0
-            msg = f"[SUMMARY] {store['name']} ({elapsed:.1f}s): price_history_ok={history_inserted} skipped={history_skipped}"
+            msg = (
+                f"[SUMMARY] {store['name']} ({elapsed:.1f}s): "
+                f"price_history_ok={history_inserted} skipped={history_skipped} listings_err={listings_failed}"
+            )
             if last_history_err:
                 msg += f" last_err={last_history_err}"
-            print(msg)
+            print(msg, flush=True)
 
 
 if __name__ == "__main__":
