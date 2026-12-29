@@ -1,4 +1,4 @@
-import json
+﻿import json
 import os
 from pathlib import Path
 import httpx
@@ -8,14 +8,15 @@ from deal_engine import classify_deal
 from normalizer import slugify_game
 
 ROOT = Path(__file__).resolve().parent
+PRICE_HISTORY_BATCH_SIZE = 300
 
 
-def rest_headers(service_key: str) -> dict[str, str]:
+def rest_headers(service_key: str, *, prefer: str = "resolution=merge-duplicates,return=representation") -> dict[str, str]:
     return {
         "apikey": service_key,
         "Authorization": f"Bearer {service_key}",
         "Content-Type": "application/json",
-        "Prefer": "resolution=merge-duplicates,return=representation",
+        "Prefer": prefer,
     }
 
 
@@ -82,16 +83,38 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
     return created.json()[0]
 
 
-def insert_price_history(client: httpx.Client, base_url: str, headers: dict[str, str], listing_id: str, price: float, in_stock: bool, is_preorder: bool) -> None:
-    body = {
-        "listing_id": listing_id,
-        "price": price,
-        "in_stock": bool(in_stock),
-        "is_preorder": bool(is_preorder),
-    }
-    res = client.post(f"{base_url}/rest/v1/price_history", headers=headers, json=body)
-    if res.status_code >= 300:
-        raise RuntimeError(f"price_history insert failed: {res.status_code} {res.text}")
+def flush_price_history_batch(
+    client: httpx.Client,
+    base_url: str,
+    service_key: str,
+    rows: list[dict],
+    *,
+    on_conflict: str | None = None,
+) -> tuple[int, int, str | None]:
+    if not rows:
+        return 0, 0, None
+
+    headers = rest_headers(service_key, prefer="resolution=merge-duplicates,return=minimal")
+    url = f"{base_url}/rest/v1/price_history"
+    if on_conflict:
+        url = f"{url}?on_conflict={on_conflict}"
+
+    res = client.post(url, headers=headers, json=rows)
+    if 200 <= res.status_code < 300:
+        return len(rows), 0, None
+
+    # Fallback fila a fila para no perder registros válidos si un lote trae una fila conflictiva
+    inserted = 0
+    skipped = 0
+    last_err: str | None = f"{res.status_code} {res.text[:240]}"
+    for row in rows:
+        r = client.post(url, headers=headers, json=row)
+        if 200 <= r.status_code < 300:
+            inserted += 1
+        else:
+            skipped += 1
+            last_err = f"{r.status_code} {r.text[:240]}"
+    return inserted, skipped, last_err
 
 
 def main() -> None:
@@ -99,6 +122,7 @@ def main() -> None:
     service_key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
     shard_index = int(os.environ.get("SHARD_INDEX", "0"))
     shard_total = max(1, int(os.environ.get("SHARD_TOTAL", "1")))
+    price_history_conflict = os.environ.get("PRICE_HISTORY_ON_CONFLICT") or None
 
     headers = rest_headers(service_key)
     connectors = {
@@ -126,12 +150,19 @@ def main() -> None:
                 continue
 
             print(f"[OK] {store['name']} ({platform}): {len(items)} productos")
-            history_warned = False
+
+            pending_history: list[dict] = []
+            history_inserted = 0
+            history_skipped = 0
+            last_history_err: str | None = None
+
             for item in items:
                 if item.price <= 0 or not item.title:
                     continue
                 game = upsert_game(client, supabase_url, headers, item.title, item.language, item.price)
                 pct, tier = classify_deal(item.price, game.get("all_time_low_price"))
+                is_preorder_clean = bool(item.is_preorder) if item.is_preorder is not None else False
+
                 listing_res = client.post(
                     f"{supabase_url}/rest/v1/listings?on_conflict=store_id,product_url",
                     headers=headers,
@@ -142,9 +173,9 @@ def main() -> None:
                         "external_id": item.external_id,
                         "current_price": item.price,
                         "compare_at_price": item.compare_at_price,
-                        "in_stock": item.in_stock,
-                        "is_preorder": item.is_preorder,
-                        "is_listed_sale": item.is_listed_sale,
+                        "in_stock": bool(item.in_stock),
+                        "is_preorder": is_preorder_clean,
+                        "is_listed_sale": bool(item.is_listed_sale),
                         "discount_vs_low_pct": pct,
                         "deal_tier": tier,
                     },
@@ -153,12 +184,47 @@ def main() -> None:
                 rows = listing_res.json()
                 listing_id = rows[0]["id"] if rows else None
 
-                if listing_id and not history_warned:
-                    try:
-                        insert_price_history(client, supabase_url, headers, listing_id, item.price, bool(item.in_stock), bool(item.is_preorder))
-                    except Exception as exc:
-                        print(f"[WARN] {store['name']} price_history omitido: {exc}")
-                        pass
+                if listing_id:
+                    pending_history.append(
+                        {
+                            "listing_id": listing_id,
+                            "price": item.price,
+                            "in_stock": bool(item.in_stock),
+                            "is_preorder": is_preorder_clean,
+                        }
+                    )
+                    if len(pending_history) >= PRICE_HISTORY_BATCH_SIZE:
+                        ok, skip, err = flush_price_history_batch(
+                            client,
+                            supabase_url,
+                            service_key,
+                            pending_history,
+                            on_conflict=price_history_conflict,
+                        )
+                        history_inserted += ok
+                        history_skipped += skip
+                        if err:
+                            last_history_err = err
+                        pending_history.clear()
+
+            if pending_history:
+                ok, skip, err = flush_price_history_batch(
+                    client,
+                    supabase_url,
+                    service_key,
+                    pending_history,
+                    on_conflict=price_history_conflict,
+                )
+                history_inserted += ok
+                history_skipped += skip
+                if err:
+                    last_history_err = err
+                pending_history.clear()
+
+            msg = f"[SUMMARY] {store['name']}: price_history_ok={history_inserted} skipped={history_skipped}"
+            if last_history_err:
+                msg += f" last_err={last_history_err}"
+            print(msg)
 
 
 if __name__ == "__main__":

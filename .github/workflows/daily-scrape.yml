@@ -8,6 +8,7 @@ on:
 jobs:
   scrape:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -23,4 +24,6 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_TOTAL: "4"
+          # Descomenta si tu tabla price_history ya tiene UNIQUE en esas columnas:
+          # PRICE_HISTORY_ON_CONFLICT: "listing_id,recorded_at"
         run: python scraper/main.py

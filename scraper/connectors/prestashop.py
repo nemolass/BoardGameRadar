@@ -17,6 +17,7 @@ class PrestaShopConnector:
             for path in ("/buscar?controller=search&s=juego", "/"):
                 res = client.get(f"{base}{path}")
                 if res.status_code != 200:
+                    print(f"[HTTP] {base}{path}: {res.status_code}")
                     continue
                 html = res.text
                 # Busca enlaces de producto con precio cercano de forma conservadora
@@ -25,6 +26,7 @@ class PrestaShopConnector:
                     html,
                     flags=re.DOTALL | re.IGNORECASE,
                 )
+                print(f"[HTML] {base}{path}: {len(matches)} bloques product-miniature")
                 for block in matches:
                     link_m = re.search(r'href="([^"]+)"', block)
                     title_m = re.search(r'class="[^"]*product-title[^"]*"[^>]*>\s*<a[^>]*>([^<]+)<', block, flags=re.IGNORECASE)
