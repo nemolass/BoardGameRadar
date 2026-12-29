@@ -54,6 +54,7 @@ class WooCommerceConnector:
                     params={"per_page": 100, "page": page},
                 )
                 if res.status_code != 200:
+                    print(f"[HTTP] {base} store-api page={page}: {res.status_code}")
                     break
                 products = res.json()
                 if not isinstance(products, list) or not products:
@@ -101,6 +102,7 @@ class WooCommerceConnector:
                     params={"per_page": 50, "page": page},
                 )
                 if res.status_code != 200:
+                    print(f"[HTTP] {base} wp/v2 page={page}: {res.status_code}")
                     break
                 products = res.json()
                 if not isinstance(products, list) or not products:
