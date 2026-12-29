@@ -237,3 +237,6 @@ web/out/
 .env
 .env.local
 web/.env.local
+# Local audit logs and probe scripts
+logs_completos.txt
+scripts/
