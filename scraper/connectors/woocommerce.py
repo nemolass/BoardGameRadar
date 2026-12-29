@@ -1,4 +1,5 @@
 import re
+import time
 import httpx
 
 from .base import ScrapedItem
@@ -24,15 +25,60 @@ def _parse_price(raw_price, minor_unit: int = 0) -> float:
 
 
 def _extract_price_from_html(html: str) -> tuple[float, float | None, bool]:
-    # Intenta JSON-LD / meta price de WooCommerce
     m_price = re.search(r'"price"\s*:\s*"?([0-9]+(?:[.,][0-9]+)?)"?', html)
     price = _parse_price(m_price.group(1)) if m_price else 0.0
     if price <= 0:
-        m_span = re.search(r'class="[^"]*woocommerce-Price-amount[^"]*"[^>]*>.*?<bdi[^>]*>[^0-9]*([0-9.,]+)', html, flags=re.DOTALL | re.IGNORECASE)
+        m_span = re.search(
+            r'class="[^"]*woocommerce-Price-amount[^"]*"[^>]*>.*?<bdi[^>]*>[^0-9]*([0-9.,]+)',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
         if m_span:
             price = _parse_price(m_span.group(1))
     in_stock = ("out-of-stock" not in html.lower()) and ("agotado" not in html.lower())
     return price, None, in_stock
+
+
+def _safe_get_json_list(client: httpx.Client, url: str, params: dict, label: str) -> tuple[int, list | None]:
+    headers_alt = {
+        "Accept": "application/json, text/plain, */*",
+        "Referer": url.split("/wp-json/")[0] + "/",
+    }
+    for attempt in range(1, 4):
+        try:
+            res = client.get(url, params=params, headers=headers_alt if attempt > 1 else None)
+        except httpx.HTTPError as exc:
+            print(f"[ERR] {label} attempt={attempt}: {exc}")
+            time.sleep(1.5 * attempt)
+            continue
+
+        code = res.status_code
+        if code in (429, 500, 502, 503, 504):
+            retry_after = res.headers.get("Retry-After")
+            delay = float(retry_after) if retry_after and retry_after.replace(".", "", 1).isdigit() else (1.5 * attempt)
+            time.sleep(min(delay, 10.0))
+            continue
+
+        if code != 200:
+            return code, None
+
+        ctype = (res.headers.get("content-type") or "").lower()
+        body_start = res.text.lstrip()[:20]
+        if "json" not in ctype and body_start.startswith("<"):
+            print(f"[WARN] {label} devolvio HTML en vez de JSON (ct={ctype})")
+            return 200, None
+
+        try:
+            data = res.json()
+        except ValueError as exc:
+            print(f"[WARN] {label} JSON invalido: {exc}")
+            return 200, None
+
+        if isinstance(data, list):
+            return 200, data
+        return 200, None
+
+    return 0, None
 
 
 class WooCommerceConnector:
@@ -40,24 +86,27 @@ class WooCommerceConnector:
         base = root_url.rstrip("/")
         items: list[ScrapedItem] = []
         headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BoardGameRadar/1.0",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             "Accept": "application/json,text/html;q=0.9,*/*;q=0.8",
+            "Accept-Language": "es-CL,es;q=0.9,en;q=0.8",
         }
 
         with httpx.Client(timeout=25.0, headers=headers, follow_redirects=True) as client:
-            # 1) Intentar Store API pública
+            # 1) Store API pública
             store_api_ok = False
             page = 1
-            while page <= 15:
-                res = client.get(
+            while page <= 25:
+                code, products = _safe_get_json_list(
+                    client,
                     f"{base}/wp-json/wc/store/v1/products",
-                    params={"per_page": 100, "page": page},
+                    {"per_page": 100, "page": page},
+                    f"{base} store-api p{page}",
                 )
-                if res.status_code != 200:
-                    print(f"[HTTP] {base} store-api page={page}: {res.status_code}")
+                if code != 200 or products is None:
+                    if code != 200:
+                        print(f"[HTTP] {base} store-api page={page}: {code}")
                     break
-                products = res.json()
-                if not isinstance(products, list) or not products:
+                if not products:
                     if page == 1:
                         break
                     store_api_ok = True
@@ -88,24 +137,27 @@ class WooCommerceConnector:
                             language="en" if ("ingles" in text_blob or "inglés" in text_blob or "english" in text_blob) else "es",
                         )
                     )
+
+                if len(products) < 100:
+                    break
                 page += 1
 
-            if store_api_ok:
+            if store_api_ok and items:
                 return items
 
-            # 2) Fallback: WP REST API /wp/v2/product (útil cuando Store API está tras WAF/403)
-            max_pages = int((config or {}).get("wp_v2_max_pages", 5))
+            # 2) Fallback: WP REST API /wp/v2/product
+            max_pages = int((config or {}).get("wp_v2_max_pages", 10))
             fetch_html_prices = bool((config or {}).get("fetch_html_prices", False))
             for page in range(1, max_pages + 1):
-                res = client.get(
+                code, products = _safe_get_json_list(
+                    client,
                     f"{base}/wp-json/wp/v2/product",
-                    params={"per_page": 50, "page": page},
+                    {"per_page": 50, "page": page},
+                    f"{base} wp/v2 p{page}",
                 )
-                if res.status_code != 200:
-                    print(f"[HTTP] {base} wp/v2 page={page}: {res.status_code}")
-                    break
-                products = res.json()
-                if not isinstance(products, list) or not products:
+                if code != 200 or not products:
+                    if code not in (200, 400):
+                        print(f"[HTTP] {base} wp/v2 page={page}: {code}")
                     break
 
                 for p in products:
@@ -139,5 +191,8 @@ class WooCommerceConnector:
                             language="en" if ("ingles" in blob or "inglés" in blob or "english" in blob) else "es",
                         )
                     )
+
+                if len(products) < 50:
+                    break
 
         return items
