@@ -82,11 +82,12 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
     return created.json()[0]
 
 
-def insert_price_history(client: httpx.Client, base_url: str, headers: dict[str, str], listing_id: str, price: float, in_stock: bool) -> None:
+def insert_price_history(client: httpx.Client, base_url: str, headers: dict[str, str], listing_id: str, price: float, in_stock: bool, is_preorder: bool) -> None:
     body = {
         "listing_id": listing_id,
         "price": price,
         "in_stock": bool(in_stock),
+        "is_preorder": bool(is_preorder),
     }
     res = client.post(f"{base_url}/rest/v1/price_history", headers=headers, json=body)
     if res.status_code >= 300:
@@ -154,7 +155,7 @@ def main() -> None:
 
                 if listing_id and not history_warned:
                     try:
-                        insert_price_history(client, supabase_url, headers, listing_id, item.price, bool(item.in_stock))
+                        insert_price_history(client, supabase_url, headers, listing_id, item.price, bool(item.in_stock), bool(item.is_preorder))
                     except Exception as exc:
                         print(f"[WARN] {store['name']} price_history omitido: {exc}")
                         pass
