@@ -1,5 +1,6 @@
 ﻿import json
 import os
+import time
 from pathlib import Path
 import httpx
 
@@ -9,6 +10,7 @@ from normalizer import slugify_game
 
 ROOT = Path(__file__).resolve().parent
 PRICE_HISTORY_BATCH_SIZE = 300
+GAME_CACHE: dict[str, dict] = {}
 
 
 def rest_headers(service_key: str, *, prefer: str = "resolution=merge-duplicates,return=representation") -> dict[str, str]:
@@ -50,6 +52,18 @@ def seed_stores(client: httpx.Client, base_url: str, headers: dict[str, str]) ->
 
 def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], title: str, language: str, price: float) -> dict:
     slug = slugify_game(title)
+    cached = GAME_CACHE.get(slug)
+    if cached is not None:
+        low = cached.get("all_time_low_price")
+        if price > 0 and (low is None or price < float(low)):
+            client.patch(
+                f"{base_url}/rest/v1/games?id=eq.{cached['id']}",
+                headers=headers,
+                json={"all_time_low_price": price, "all_time_low_at": "now()"},
+            ).raise_for_status()
+            cached["all_time_low_price"] = price
+        return cached
+
     existing = client.get(
         f"{base_url}/rest/v1/games?canonical_slug=eq.{slug}&select=id,all_time_low_price",
         headers={"apikey": headers["apikey"], "Authorization": headers["Authorization"]},
@@ -66,6 +80,7 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
                 json={"all_time_low_price": price, "all_time_low_at": "now()"},
             ).raise_for_status()
             game["all_time_low_price"] = price
+        GAME_CACHE[slug] = game
         return game
 
     created = client.post(
@@ -80,7 +95,9 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
         },
     )
     created.raise_for_status()
-    return created.json()[0]
+    game = created.json()[0]
+    GAME_CACHE[slug] = game
+    return game
 
 
 def flush_price_history_batch(
@@ -103,7 +120,6 @@ def flush_price_history_batch(
     if 200 <= res.status_code < 300:
         return len(rows), 0, None
 
-    # Fallback fila a fila para no perder registros válidos si un lote trae una fila conflictiva
     inserted = 0
     skipped = 0
     last_err: str | None = f"{res.status_code} {res.text[:240]}"
@@ -137,6 +153,7 @@ def main() -> None:
         print(f"Total tiendas activas: {len(stores)} | Shard {shard_index}/{shard_total}: {len(shard_stores)} tiendas")
 
         for store in shard_stores:
+            t0 = time.monotonic()
             platform = store.get("platform", "custom")
             connector = connectors.get(platform)
             if not connector:
@@ -146,7 +163,7 @@ def main() -> None:
             try:
                 items = connector.fetch_items(store["root_url"], store.get("parser_config") or {})
             except Exception as exc:
-                print(f"[ERR] {store['name']}: {exc}")
+                print(f"[ERR] {store['name']} ({time.monotonic() - t0:.1f}s): {exc}")
                 continue
 
             print(f"[OK] {store['name']} ({platform}): {len(items)} productos")
@@ -221,7 +238,8 @@ def main() -> None:
                     last_history_err = err
                 pending_history.clear()
 
-            msg = f"[SUMMARY] {store['name']}: price_history_ok={history_inserted} skipped={history_skipped}"
+            elapsed = time.monotonic() - t0
+            msg = f"[SUMMARY] {store['name']} ({elapsed:.1f}s): price_history_ok={history_inserted} skipped={history_skipped}"
             if last_history_err:
                 msg += f" last_err={last_history_err}"
             print(msg)
