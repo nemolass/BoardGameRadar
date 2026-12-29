@@ -14,7 +14,6 @@ def _parse_price(raw_price, minor_unit: int = 0) -> float:
     digits = re.sub(r"[^0-9.,]", "", text)
     if not digits:
         return 0.0
-    # En CLP normalmente no hay decimales; si viene con separador de miles
     if minor_unit > 0 and digits.isdigit():
         return float(digits) / (10 ** minor_unit)
     cleaned = digits.replace(".", "").replace(",", ".")
@@ -24,17 +23,31 @@ def _parse_price(raw_price, minor_unit: int = 0) -> float:
         return 0.0
 
 
+def _extract_price_from_html(html: str) -> tuple[float, float | None, bool]:
+    # Intenta JSON-LD / meta price de WooCommerce
+    m_price = re.search(r'"price"\s*:\s*"?([0-9]+(?:[.,][0-9]+)?)"?', html)
+    price = _parse_price(m_price.group(1)) if m_price else 0.0
+    if price <= 0:
+        m_span = re.search(r'class="[^"]*woocommerce-Price-amount[^"]*"[^>]*>.*?<bdi[^>]*>[^0-9]*([0-9.,]+)', html, flags=re.DOTALL | re.IGNORECASE)
+        if m_span:
+            price = _parse_price(m_span.group(1))
+    in_stock = ("out-of-stock" not in html.lower()) and ("agotado" not in html.lower())
+    return price, None, in_stock
+
+
 class WooCommerceConnector:
     def fetch_items(self, root_url: str, config: dict) -> list[ScrapedItem]:
         base = root_url.rstrip("/")
         items: list[ScrapedItem] = []
-        page = 1
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BoardGameRadar/1.0",
-            "Accept": "application/json",
+            "Accept": "application/json,text/html;q=0.9,*/*;q=0.8",
         }
 
         with httpx.Client(timeout=25.0, headers=headers, follow_redirects=True) as client:
+            # 1) Intentar Store API pública
+            store_api_ok = False
+            page = 1
             while page <= 15:
                 res = client.get(
                     f"{base}/wp-json/wc/store/v1/products",
@@ -44,7 +57,11 @@ class WooCommerceConnector:
                     break
                 products = res.json()
                 if not isinstance(products, list) or not products:
+                    if page == 1:
+                        break
+                    store_api_ok = True
                     break
+                store_api_ok = True
 
                 for p in products:
                     prices = p.get("prices") or {}
@@ -71,5 +88,54 @@ class WooCommerceConnector:
                         )
                     )
                 page += 1
+
+            if store_api_ok:
+                return items
+
+            # 2) Fallback: WP REST API /wp/v2/product (útil cuando Store API está tras WAF/403)
+            max_pages = int((config or {}).get("wp_v2_max_pages", 5))
+            fetch_html_prices = bool((config or {}).get("fetch_html_prices", False))
+            for page in range(1, max_pages + 1):
+                res = client.get(
+                    f"{base}/wp-json/wp/v2/product",
+                    params={"per_page": 50, "page": page},
+                )
+                if res.status_code != 200:
+                    break
+                products = res.json()
+                if not isinstance(products, list) or not products:
+                    break
+
+                for p in products:
+                    raw_title = ((p.get("title") or {}).get("rendered")) or ""
+                    title = re.sub(r"<[^>]+>", "", str(raw_title)).strip()
+                    url = str(p.get("link") or base)
+                    ext_id = str(p.get("id") or url)
+                    blob = title.lower()
+
+                    price = 0.0
+                    compare_val = None
+                    in_stock = True
+                    if fetch_html_prices and url.startswith("http"):
+                        try:
+                            pr = client.get(url)
+                            if pr.status_code == 200:
+                                price, compare_val, in_stock = _extract_price_from_html(pr.text)
+                        except Exception:
+                            pass
+
+                    items.append(
+                        ScrapedItem(
+                            title=title,
+                            product_url=url,
+                            external_id=ext_id,
+                            price=price,
+                            compare_at_price=compare_val,
+                            in_stock=in_stock,
+                            is_preorder="preventa" in blob or "pre-venta" in blob,
+                            is_listed_sale=False,
+                            language="en" if ("ingles" in blob or "inglés" in blob or "english" in blob) else "es",
+                        )
+                    )
 
         return items

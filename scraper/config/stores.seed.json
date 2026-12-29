@@ -267,7 +267,10 @@
     "name": "UpDown",
     "root_url": "https://www.updown.cl/",
     "platform": "woocommerce",
-    "parser_config": {}
+    "parser_config": {
+      "wp_v2_max_pages": 3,
+      "fetch_html_prices": true
+    }
   },
   {
     "name": "Vortex",
