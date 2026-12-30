@@ -58,7 +58,6 @@ class PrestaShopConnector:
             # --- PRESTASHOP_SITEMAP_FALLBACK_HOOK ---
             try:
                 import hashlib, time as _time
-                import httpx
                 from connectors import ScrapedItem
                 from connectors.store_fallbacks import discover_product_urls, parse_product_page, HEADERS as FB_HEADERS
                 store_key = "dr juegos" if "drjuegos.cl" in base.lower() else "shivano"

@@ -252,7 +252,6 @@ class WooCommerceConnector:
             # --- STORE_SITEMAP_FALLBACK_HOOK ---
             try:
                 import hashlib, time as _time
-                import httpx
                 from connectors.store_fallbacks import discover_product_urls, parse_product_page, HEADERS as FB_HEADERS
                 store_key = "updown" if "updown.cl" in base.lower() else "vortex"
                 t_fb = _time.monotonic()
