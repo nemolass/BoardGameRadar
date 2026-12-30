@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import re
@@ -55,6 +55,8 @@ def fetch_gato_arcano_urls(max_urls: int = 5000) -> list[str]:
     return urls
 
 def _parse_clp_price(raw: str) -> float | None:
+    import re
+
     cleaned = re.sub(r"[^0-9,.]", "", raw or "").strip()
     if not cleaned:
         return None
@@ -70,10 +72,12 @@ def _parse_clp_price(raw: str) -> float | None:
 
 
 def parse_gato_arcano_product_html(html_text: str) -> dict[str, Any]:
+    import html as _html
+    import re
+
     title: str | None = None
     price: float | None = None
 
-    # 1) JSON-LD Product (si existiera)
     for raw in JSONLD_RE.findall(html_text):
         try:
             data = json.loads(raw.strip())
@@ -101,39 +105,37 @@ def parse_gato_arcano_product_html(html_text: str) -> dict[str, Any]:
                                 if parsed is not None:
                                     price = parsed if price is None else min(price, parsed)
 
-    # 2) T?tulo desde H1 (priorizando product_title)
     if not title:
+        q = r"[\x22\x27]"
         m_h1 = re.search(
-            r'<h1[^>]*class=["'][^"']*product_title[^"']*["'][^>]*>(.*?)</h1>',
+            r"<h1[^>]*class=" + q + r"[^\x22\x27]*product_title[^\x22\x27]*" + q + r"[^>]*>(.*?)</h1>",
             html_text,
             re.I | re.S,
         )
         if not m_h1:
             m_h1 = re.search(r"<h1[^>]*>(.*?)</h1>", html_text, re.I | re.S)
         if m_h1:
-            raw_t = re.sub(r"<[^>]+>", " ", m_h1.group(1))
-            raw_t = _html.unescape(raw_t)
-            title = re.sub(r"\s+", " ", raw_t).strip() or None
+            txt = _html.unescape(re.sub(r"<[^>]+>", " ", m_h1.group(1)))
+            title = re.sub(r"\s+", " ", txt).strip() or None
 
-    # 3) Precio desde bloque principal del producto (evitando upsells/relacionados)
     if price is None:
+        q = r"[\x22\x27]"
         m_summary = re.search(
-            r'<div[^>]*class=["'][^"']*summary entry-summary[^"']*["'][^>]*>(.*?)</div\s*>',
+            r"<div[^>]*class=" + q + r"[^\x22\x27]*summary entry-summary[^\x22\x27]*" + q + r"[^>]*>(.*?)</div>",
             html_text,
             re.I | re.S,
         )
         scope = m_summary.group(1) if m_summary else html_text
         bdi_matches = re.findall(
-            r'class=["'][^"']*woocommerce-Price-amount[^"']*["'][^>]*>.*?<bdi[^>]*>(.*?)</bdi>',
+            r"woocommerce-Price-amount[^>]*>.*?<bdi[^>]*>(.*?)</bdi>",
             scope,
             re.I | re.S,
         )
-        prices = []
-        for raw_bdi in bdi_matches:
-            txt = _html.unescape(re.sub(r"<[^>]+>", " ", raw_bdi))
-            val = _parse_clp_price(txt)
-            if val is not None:
-                prices.append(val)
+        prices = [
+            v
+            for raw_bdi in bdi_matches
+            if (v := _parse_clp_price(_html.unescape(re.sub(r"<[^>]+>", " ", raw_bdi)))) is not None
+        ]
         if prices:
             price = min(prices)
 
