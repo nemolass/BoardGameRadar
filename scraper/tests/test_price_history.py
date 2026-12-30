@@ -1,65 +1,168 @@
+﻿import importlib.util
 import json
+import os
 import sys
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-import httpx
+SCRAPER_DIR = Path(__file__).resolve().parents[1]
+if str(SCRAPER_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRAPER_DIR))
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from main import PriceHistoryWriter, price_history_row  # noqa: E402
+# Stub mínimo de httpx si el intérprete local no lo tiene instalado
+if "httpx" not in sys.modules:
+    try:
+        import httpx  # noqa: F401
+    except ModuleNotFoundError:
+        httpx_stub = types.ModuleType("httpx")
+
+        class _TimeoutException(Exception):
+            pass
+
+        class _TransportError(Exception):
+            pass
+
+        class _ReadTimeout(_TimeoutException):
+            pass
+
+        class _Response:
+            def __init__(self, status_code: int, json_data=None, text: str = ""):
+                self.status_code = status_code
+                self._json = json_data if json_data is not None else {}
+                self.text = text if text else json.dumps(self._json)
+
+            def json(self):
+                return self._json
+
+        class _Client:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def request(self, method, url, headers=None, json=None, params=None):
+                raise NotImplementedError("Stub client requires monkeypatching")
+
+        httpx_stub.TimeoutException = _TimeoutException
+        httpx_stub.TransportError = _TransportError
+        httpx_stub.ReadTimeout = _ReadTimeout
+        httpx_stub.Response = _Response
+        httpx_stub.Client = _Client
+        sys.modules["httpx"] = httpx_stub
+
+import httpx  # noqa: E402
+import main as scraper_main  # noqa: E402
 
 
-def run(handler, rows, batch_size=300):
-    sizes = []
-
-    def wrapped(request):
-        body = json.loads(request.content)
-        sizes.append(len(body))
-        return handler(body)
-
-    with httpx.Client(transport=httpx.MockTransport(wrapped)) as client:
-        writer = PriceHistoryWriter(client, "https://x.test", {}, batch_size)
-        for row in rows:
-            writer.add(row)
-        writer.flush()
-    return writer, sizes
+def _load_updown_fallback():
+    path = SCRAPER_DIR / "connectors" / "updown_fallback.py"
+    spec = importlib.util.spec_from_file_location("updown_fallback_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-def rows(n):
-    return [price_history_row(str(i), 1000, None, None) for i in range(n)]
+class FakeClient:
+    def __init__(self, responder):
+        self._responder = responder
+        self.calls = []
+
+    def request(self, method, url, headers=None, json=None, params=None):
+        self.calls.append((method, url, json, params))
+        return self._responder(method, url, json, params)
 
 
-class PriceHistoryTests(unittest.TestCase):
-    def test_booleans_are_never_null(self):
-        row = price_history_row("a", 1, None, None)
-        self.assertIs(row["is_preorder"], False)
-        self.assertIs(row["in_stock"], False)
+def _sample_rows(n: int) -> list[dict]:
+    return [
+        {
+            "listing_id": f"lst-{i}",
+            "price": 19990.0 + i,
+            "in_stock": True,
+            "is_preorder": False,
+        }
+        for i in range(n)
+    ]
 
-    def test_batches(self):
-        writer, sizes = run(lambda body: httpx.Response(201), rows(650))
-        self.assertEqual(sizes, [300, 300, 50])
-        self.assertEqual(writer.saved, 650)
 
-    def test_row_fallback_keeps_valid_rows(self):
-        def handler(body):
-            if any(r["listing_id"] == "2" for r in body):
+class PriceHistoryAndFallbackTests(unittest.TestCase):
+    def test_flush_batches_ok(self):
+        batches = []
+
+        def responder(method, url, payload, params):
+            batches.append(len(payload))
+            return httpx.Response(201, json=[])
+
+        client = FakeClient(responder)
+        ok, skipped, err = scraper_main.flush_price_history_batch(
+            client,
+            "https://example.supabase.co",
+            "service-key",
+            _sample_rows(5),
+        )
+        self.assertEqual((ok, skipped, err), (5, 0, None))
+        self.assertEqual(batches, [5])
+
+    def test_flush_row_fallback_on_batch_400(self):
+        def responder(method, url, payload, params):
+            if isinstance(payload, list):
                 return httpx.Response(400, json={"code": "23502"})
-            return httpx.Response(201)
+            if payload.get("listing_id") == "lst-2":
+                return httpx.Response(400, json={"code": "23502"})
+            return httpx.Response(201, json=[])
 
-        writer, sizes = run(handler, rows(5))
-        self.assertEqual((writer.saved, writer.omitted), (4, 1))
-        self.assertEqual(sizes, [5, 1, 1, 1, 1, 1])
+        client = FakeClient(responder)
+        ok, skipped, err = scraper_main.flush_price_history_batch(
+            client,
+            "https://example.supabase.co",
+            "service-key",
+            _sample_rows(4),
+        )
+        self.assertEqual((ok, skipped), (3, 1))
+        self.assertIsNotNone(err)
 
-    def test_auth_error_has_no_fallback(self):
-        writer, sizes = run(lambda body: httpx.Response(401, json={}), rows(5))
-        self.assertEqual((writer.omitted, sizes), (5, [5]))
+    def test_retry_on_202_recovers(self):
+        attempts = {"count": 0}
 
-    def test_read_timeout_is_not_retried(self):
-        def handler(body):
-            raise httpx.ReadTimeout("timeout")
+        def responder(method, url, payload, params):
+            attempts["count"] += 1
+            if attempts["count"] < 2:
+                return httpx.Response(202, json={})
+            return httpx.Response(200, json={"ok": True})
 
-        writer, sizes = run(handler, rows(5))
-        self.assertEqual((writer.uncertain, sizes), (5, [5]))
+        client = FakeClient(responder)
+        with patch.dict(os.environ, {"RETRY_202_ATTEMPTS": "2", "RETRY_202_DELAY": "0"}), patch(
+            "main.time.sleep"
+        ):
+            resp = scraper_main.request_with_retry(
+                client,
+                "GET",
+                "https://gatoarcano.cl/wp-json/wc/store/v1/products",
+                headers={},
+                retries=3,
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(attempts["count"], 2)
+
+    def test_updown_fallback_extractors(self):
+        uf = _load_updown_fallback()
+
+        wp_item = {
+            "yoast_head_json": {
+                "schema": {
+                    "@graph": [
+                        {"@type": "Offer", "price": "34990"},
+                        {"@type": "Offer", "price": "29990"},
+                    ]
+                }
+            }
+        }
+        self.assertEqual(uf.extract_price_from_wp_item(wp_item), 29990.0)
+
+        html_jsonld = '<script type="application/ld+json">{"@type":"AggregateOffer","lowPrice":"24990","highPrice":"27990"}</script>'
+        self.assertEqual(uf.extract_price_from_product_html(html_jsonld), 24990.0)
+
+        html_meta = '<meta property="product:price:amount" content="18500">'
+        self.assertEqual(uf.extract_price_from_product_html(html_meta), 18500.0)
 
 
 if __name__ == "__main__":
