@@ -1,0 +1,70 @@
+﻿name: Scrape Canary (Problem Stores)
+
+on:
+  workflow_dispatch:
+    inputs:
+      stores:
+        description: "Tiendas separadas por coma (coinciden con STORE_ONLY)"
+        required: true
+        default: "UpDown,Gato Arcano,Dr Juegos,Shivano,Vortex"
+        type: string
+      retry_202_attempts:
+        description: "Intentos ante HTTP 202"
+        required: false
+        default: "3"
+        type: string
+      retry_202_delay:
+        description: "Pausa base en segundos entre reintentos 202"
+        required: false
+        default: "2"
+        type: string
+
+jobs:
+  resolve-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      stores: ${{ steps.parse.outputs.stores }}
+    steps:
+      - id: parse
+        shell: python
+        env:
+          RAW_STORES: ${{ inputs.stores }}
+        run: |
+          import json, os
+          items = [s.strip() for s in os.environ["RAW_STORES"].split(",") if s.strip()]
+          print(json.dumps(items))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"stores={json.dumps(items)}\n")
+
+  canary:
+    needs: resolve-matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        store: ${{ fromJson(needs.resolve-matrix.outputs.stores) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          if [ -f "scraper/requirements.txt" ]; then
+            python -m pip install -r "scraper/requirements.txt"
+          else
+            python -m pip install httpx
+          fi
+
+      - name: Run targeted store scrape
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          STORE_ONLY: ${{ matrix.store }}
+          RETRY_202_ATTEMPTS: ${{ inputs.retry_202_attempts }}
+          RETRY_202_DELAY: ${{ inputs.retry_202_delay }}
+        run: python -u scraper/main.py
