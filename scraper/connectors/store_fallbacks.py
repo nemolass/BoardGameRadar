@@ -58,6 +58,21 @@ def discover_product_urls(store_name: str, max_urls: int = 120, timeout: float =
             for loc in _extract_locs(client, "https://www.updown.cl/product-sitemap.xml"):
                 if "/producto/" in loc or "/product/" in loc:
                     add(loc)
+            if not urls:
+                for page in range(1, 6):
+                    if len(urls) >= max_urls:
+                        break
+                    shop_url = "https://www.updown.cl/shop/" if page == 1 else f"https://www.updown.cl/shop/page/{page}/"
+                    try:
+                        r_shop = client.get(shop_url)
+                        if r_shop.status_code != 200 or not r_shop.text:
+                            break
+                        for href in re.findall(r"href=[\x22\x27]([^\x22\x27]+)[\x22\x27]", r_shop.text, re.I):
+                            full = urljoin("https://www.updown.cl", href)
+                            if "/producto/" in full and not full.rstrip("/").endswith("/tags"):
+                                add(full)
+                    except Exception:
+                        break
         elif key == "vortex":
             sitemaps = _extract_locs(client, "https://vortexjuegos.cl/sitemap.xml")
             prod_sitemaps = [s for s in sitemaps if "product" in s.lower()] or sitemaps
@@ -69,9 +84,9 @@ def discover_product_urls(store_name: str, max_urls: int = 120, timeout: float =
             base = "https://www.drjuegos.cl"
             sm_locs = _extract_locs(client, base + "/1_index_sitemap.xml")
             for sm in sm_locs:
-                if "product" in sm.lower() or sm.endswith(".xml"):
+                if sm.endswith(".xml"):
                     for loc in _extract_locs(client, sm):
-                        if loc.endswith(".html"):
+                        if loc.endswith(".html") and re.search(r"/\d+-[a-z0-9-]+\.html$", loc, re.I):
                             add(loc)
             if not urls:
                 r = client.get(base + "/")
