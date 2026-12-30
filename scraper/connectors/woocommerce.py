@@ -247,7 +247,10 @@ class WooCommerceConnector:
                 print(f"[FALLBACK] Gato Arcano: {len(items)} productos (parsed_ok={parsed_ok}, {_time.monotonic()-t_fb:.1f}s)", flush=True)
             except Exception as exc:
                 print(f"[WARN] Gato Arcano fallback error: {exc}", flush=True)
-        needs_fb = (not items) or all((getattr(x, "price", 0) or 0) <= 0 for x in items)
+        no_price_ratio = (sum(1 for x in items if (getattr(x, "price", 0) or 0) <= 0) / len(items)) if items else 1.0
+        needs_fb = (not items) or all((getattr(x, "price", 0) or 0) <= 0 for x in items) or (
+            "updown.cl" in base.lower() and len(items) >= 10 and no_price_ratio >= 0.5
+        )
         if needs_fb and any(k in base.lower() for k in ("updown.cl", "vortexjuegos.cl")):
             # --- STORE_SITEMAP_FALLBACK_HOOK ---
             try:
