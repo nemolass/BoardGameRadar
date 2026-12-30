@@ -56,7 +56,7 @@ def discover_product_urls(store_name: str, max_urls: int = 120, timeout: float =
     with httpx.Client(headers=HEADERS, follow_redirects=True, timeout=timeout) as client:
         if key == "updown":
             for loc in _extract_locs(client, "https://www.updown.cl/product-sitemap.xml"):
-                if "/producto/" in loc or "/product/" in loc:
+                if ("/producto/" in loc or "/product/" in loc) and not loc.rstrip("/").endswith("/tags"):
                     add(loc)
             if not urls:
                 for page in range(1, 6):
