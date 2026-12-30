@@ -195,4 +195,49 @@ class WooCommerceConnector:
                 if len(products) < 50:
                     break
 
+        if not items and "gatoarcano.cl" in base.lower():
+            # --- GATO_ARCANO_FALLBACK_HOOK ---
+            try:
+                import hashlib
+                from connectors.gato_arcano_fallback import (
+                    fetch_gato_arcano_urls,
+                    parse_gato_arcano_product_html,
+                    _fetch_text,
+                )
+                max_urls = int((config or {}).get("fallback_max_urls") or 500)
+                urls = fetch_gato_arcano_urls(max_urls=max_urls)
+                for url in urls:
+                    html_text = _fetch_text(url, timeout=15.0)
+                    if not html_text:
+                        continue
+                    parsed = parse_gato_arcano_product_html(html_text) or {}
+                    title = (parsed.get("title") or "").strip()
+                    if not title:
+                        slug = url.rstrip("/").split("/")[-1].replace("-", " ").strip()
+                        title = slug.title() if slug else url
+                    raw_price = parsed.get("price")
+                    if raw_price is None:
+                        continue
+                    price = float(raw_price)
+                    if price <= 0:
+                        continue
+                    ext_id = hashlib.sha1(url.encode("utf-8")).hexdigest()[:16]
+                    text_blob = f"{title} {url}".lower()
+                    items.append(
+                        ScrapedItem(
+                            title=title,
+                            product_url=url,
+                            external_id=ext_id,
+                            price=price,
+                            compare_at_price=None,
+                            in_stock=True,
+                            is_preorder="preventa" in text_blob or "pre-venta" in text_blob,
+                            is_listed_sale=False,
+                            language="en" if ("ingles" in text_blob or "english" in text_blob) else "es",
+                        )
+                    )
+                if items:
+                    print(f"[FALLBACK] Gato Arcano sitemap/HTML: {len(items)} productos", flush=True)
+            except Exception as exc:
+                print(f"[WARN] Gato Arcano fallback error: {exc}", flush=True)
         return items
