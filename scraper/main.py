@@ -6,6 +6,12 @@ import httpx
 
 from connectors import PrestaShopConnector, ShopifyConnector, WooCommerceConnector
 from deal_engine import classify_deal
+# --- BOARDGAME_RADAR_FALLBACK_PATCH ---
+try:
+    from connectors.updown_fallback import extract_price_from_product_html, extract_price_from_wp_item  # type: ignore
+except Exception:
+    extract_price_from_product_html = None
+    extract_price_from_wp_item = None
 from normalizer import slugify_game
 
 ROOT = Path(__file__).resolve().parent
@@ -37,6 +43,11 @@ def request_with_retry(
     for attempt in range(retries):
         try:
             resp = client.request(method, url, headers=headers, json=json_payload, params=params)
+            retry_202_max = int(os.environ.get('RETRY_202_ATTEMPTS', '2'))
+            delay_202 = float(os.environ.get('RETRY_202_DELAY', '2.0'))
+            if resp.status_code == 202 and attempt < min(retries - 1, retry_202_max):
+                time.sleep(delay_202 * (attempt + 1))
+                continue
             if resp.status_code in (429, 500, 502, 503, 504) and attempt < retries - 1:
                 time.sleep(base_delay * (2 ** attempt))
                 continue
@@ -229,10 +240,24 @@ def main() -> None:
             history_inserted = 0
             history_skipped = 0
             listings_failed = 0
+            no_price_count = 0
+            fallback_priced = 0
             last_history_err: str | None = None
 
             for item in items:
+                if (getattr(item, 'price', 0) or 0) <= 0:
+                    raw_html = getattr(item, 'raw_html', None)
+                    raw_wp = getattr(item, 'raw_wp_item', None)
+                    fb_price = None
+                    if raw_wp and extract_price_from_wp_item:
+                        fb_price = extract_price_from_wp_item(raw_wp)
+                    elif raw_html and extract_price_from_product_html:
+                        fb_price = extract_price_from_product_html(raw_html)
+                    if fb_price and fb_price > 0:
+                        item.price = fb_price
+                        fallback_priced += 1
                 if item.price <= 0 or not item.title:
+                    no_price_count += 1
                     continue
                 try:
                     game = upsert_game(client, supabase_url, headers, item.title, item.language, item.price)
@@ -307,7 +332,7 @@ def main() -> None:
             elapsed = time.monotonic() - t0
             msg = (
                 f"[SUMMARY] {store['name']} ({elapsed:.1f}s): "
-                f"price_history_ok={history_inserted} skipped={history_skipped} listings_err={listings_failed}"
+                f"fetched={len(items)} fallback_priced={fallback_priced} no_price={no_price_count} price_history_ok={history_inserted} skipped={history_skipped} listings_err={listings_failed}"
             )
             if last_history_err:
                 msg += f" last_err={last_history_err}"
