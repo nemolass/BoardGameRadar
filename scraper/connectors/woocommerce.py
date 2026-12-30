@@ -198,16 +198,23 @@ class WooCommerceConnector:
         if not items and "gatoarcano.cl" in base.lower():
             # --- GATO_ARCANO_FALLBACK_HOOK ---
             try:
-                import hashlib
+                import hashlib, time as _time
                 from connectors.gato_arcano_fallback import (
                     fetch_gato_arcano_urls,
                     parse_gato_arcano_product_html,
                     _fetch_text,
                 )
-                max_urls = int((config or {}).get("fallback_max_urls") or 500)
+                t_fb = _time.monotonic()
+                max_urls = int((config or {}).get("fallback_max_urls") or 120)
+                print(f"[FALLBACK] Gato Arcano: iniciando sitemap/HTML (max_urls={max_urls})", flush=True)
                 urls = fetch_gato_arcano_urls(max_urls=max_urls)
-                for url in urls:
-                    html_text = _fetch_text(url, timeout=15.0)
+                print(f"[FALLBACK] Gato Arcano: {len(urls)} URLs en {_time.monotonic()-t_fb:.1f}s", flush=True)
+                parsed_ok = 0
+                for i, url in enumerate(urls, 1):
+                    if _time.monotonic() - t_fb > 120:
+                        print(f"[FALLBACK] Gato Arcano: corte por presupuesto de tiempo en {i-1}/{len(urls)}", flush=True)
+                        break
+                    html_text = _fetch_text(url, timeout=8.0)
                     if not html_text:
                         continue
                     parsed = parse_gato_arcano_product_html(html_text) or {}
@@ -221,6 +228,7 @@ class WooCommerceConnector:
                     price = float(raw_price)
                     if price <= 0:
                         continue
+                    parsed_ok += 1
                     ext_id = hashlib.sha1(url.encode("utf-8")).hexdigest()[:16]
                     text_blob = f"{title} {url}".lower()
                     items.append(
@@ -236,8 +244,7 @@ class WooCommerceConnector:
                             language="en" if ("ingles" in text_blob or "english" in text_blob) else "es",
                         )
                     )
-                if items:
-                    print(f"[FALLBACK] Gato Arcano sitemap/HTML: {len(items)} productos", flush=True)
+                print(f"[FALLBACK] Gato Arcano: {len(items)} productos (parsed_ok={parsed_ok}, {_time.monotonic()-t_fb:.1f}s)", flush=True)
             except Exception as exc:
                 print(f"[WARN] Gato Arcano fallback error: {exc}", flush=True)
         return items
