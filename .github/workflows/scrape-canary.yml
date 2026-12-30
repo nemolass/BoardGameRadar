@@ -50,12 +50,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: "pip"
 
       - name: Install dependencies
         run: |
           if [ -f "scraper/requirements.txt" ]; then
-            python -m pip install -r "scraper/requirements.txt"
+            python -m pip install -r scraper/requirements.txt
+          elif [ -f "requirements.txt" ]; then
+            python -m pip install -r requirements.txt
           else
             python -m pip install httpx
           fi
