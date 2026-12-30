@@ -272,7 +272,7 @@
     "parser_config": {
       "wp_v2_max_pages": 3,
       "fetch_html_prices": true,
-      "fallback_max_urls": 500
+      "fallback_max_urls": 40
     }
   },
   {
