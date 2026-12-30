@@ -105,6 +105,7 @@ class WooCommerceConnector:
                 if code != 200 or products is None:
                     if code != 200:
                         print(f"[HTTP] {base} store-api page={page}: {code}")
+                    store_api_disconnected = (page == 1 and code == 0)
                     break
                 if not products:
                     if page == 1:
@@ -145,6 +146,7 @@ class WooCommerceConnector:
             if store_api_ok and items:
                 return items
 
+            store_api_disconnected = False
             # 2) Fallback: WP REST API /wp/v2/product
             max_pages = int((config or {}).get("wp_v2_max_pages", 10))
             fetch_html_prices = bool((config or {}).get("fetch_html_prices", False))
@@ -158,6 +160,8 @@ class WooCommerceConnector:
                 if code != 200 or not products:
                     if code not in (200, 400):
                         print(f"[HTTP] {base} wp/v2 page={page}: {code}")
+                    if page == 1 and code == 0 and store_api_disconnected:
+                        break
                     break
 
                 for p in products:
