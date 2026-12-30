@@ -261,13 +261,26 @@ class WooCommerceConnector:
                 max_urls = int((config or {}).get("fallback_max_urls") or 120)
                 print(f"[FALLBACK] {store_key}: iniciando sitemap/HTML (max_urls={max_urls})", flush=True)
                 urls = discover_product_urls(store_key, max_urls=max_urls)
+                import random
                 fb_items = []
+                blocked_streak = 0
+                status_counts = {}
                 with httpx.Client(headers=FB_HEADERS, follow_redirects=True, timeout=12.0) as fb_client:
-                    for u in urls:
+                    for idx, u in enumerate(urls):
                         if _time.monotonic() - t_fb > 120:
                             break
+                        if idx > 0 and store_key in ("updown", "vortex"):
+                            _time.sleep(random.uniform(0.6, 1.4))
                         try:
                             resp = fb_client.get(u)
+                            status_counts[resp.status_code] = status_counts.get(resp.status_code, 0) + 1
+                            if resp.status_code in (403, 429):
+                                blocked_streak += 1
+                                if blocked_streak >= 3:
+                                    print(f"[FALLBACK] {store_key}: corte temprano tras {blocked_streak} bloqueos ({resp.status_code})", flush=True)
+                                    break
+                                continue
+                            blocked_streak = 0
                             if resp.status_code != 200 or not resp.text:
                                 continue
                             parsed = parse_product_page(resp.text, u)
@@ -292,7 +305,7 @@ class WooCommerceConnector:
                             )
                         except Exception:
                             continue
-                print(f"[FALLBACK] {store_key}: {len(fb_items)}/{len(urls)} productos en {_time.monotonic()-t_fb:.1f}s", flush=True)
+                print(f"[FALLBACK] {store_key}: {len(fb_items)}/{len(urls)} productos en {_time.monotonic()-t_fb:.1f}s statuses={status_counts}", flush=True)
                 if fb_items:
                     return fb_items
             except Exception as exc:
