@@ -211,8 +211,16 @@ def main() -> None:
             for x in (os.environ.get("EXCLUDE_STORES") or "").split(",")
             if x.strip()
         }
+        only_stores = {
+            x.strip().lower()
+            for x in (os.environ.get("ONLY_STORES") or "").split(",")
+            if x.strip()
+        }
         if store_only:
             stores = [s for s in stores if (s.get("name") or "").strip().lower() == store_only]
+            shard_stores = stores
+        elif only_stores:
+            stores = [s for s in stores if (s.get("name") or "").strip().lower() in only_stores]
             shard_stores = stores
         else:
             if excluded:
