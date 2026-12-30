@@ -1,4 +1,6 @@
-﻿import json
+﻿import re
+import html
+import json
 import os
 import time
 from pathlib import Path
@@ -96,9 +98,32 @@ def seed_stores(client: httpx.Client, base_url: str, headers: dict[str, str]) ->
     return all_res.json()
 
 
+_RESIDUAL_TOKENS_RE = re.compile(r"(?:^|-)(?:8211|8212|8217|038|amp)(?=-|$)")
+_TCG_SLUG_RE = re.compile(
+    r"(?:regular|foil|borderless|espanol|japones)-"
+    r"|-(?:extended|showcase|etched|anime|surge|halo|retro|promo|token|booster|bundle|prerelease|commander-deck|secret-lair)"
+)
+
+
+def normalize_canonical_slug(title: str) -> str:
+    clean_title = html.unescape(title or "")
+    slug = slugify_game(clean_title)
+    slug = _RESIDUAL_TOKENS_RE.sub("-", slug)
+    slug = re.sub(r"-{2,}", "-", slug).strip("-")
+    return slug
+
+
+def detect_catalog_type(slug: str, title: str = "") -> str:
+    haystack = f"{slug} {html.unescape(title or '').lower()}"
+    return "tcg" if _TCG_SLUG_RE.search(haystack) else "board_game"
+
+
 def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], title: str, language: str, price: float) -> dict:
-    slug = slugify_game(title)
+    clean_title = html.unescape(title or "")
+    slug = normalize_canonical_slug(clean_title)
+    catalog_type = detect_catalog_type(slug, clean_title)
     read_headers = {"apikey": headers["apikey"], "Authorization": headers["Authorization"]}
+
     cached = GAME_CACHE.get(slug)
     if cached is not None:
         low = cached.get("all_time_low_price")
@@ -143,8 +168,9 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
         headers=headers,
         json_payload={
             "canonical_slug": slug,
-            "title": title,
+            "title": clean_title,
             "language": language,
+            "catalog_type": catalog_type,
             "all_time_low_price": price if price > 0 else None,
             "all_time_low_at": "now()" if price > 0 else None,
         },
@@ -153,8 +179,6 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
     game = created.json()[0]
     GAME_CACHE[slug] = game
     return game
-
-
 def flush_price_history_batch(
     client: httpx.Client,
     base_url: str,
@@ -349,3 +373,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
