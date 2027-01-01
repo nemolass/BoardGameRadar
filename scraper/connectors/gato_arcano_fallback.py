@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 import re
@@ -103,7 +103,7 @@ def parse_gato_arcano_product_html(html_text: str) -> dict[str, Any]:
                             if p_val is not None:
                                 parsed = _parse_clp_price(str(p_val))
                                 if parsed is not None:
-                                    price = parsed if price is None else min(price, parsed)
+                                    price = parsed if price is None else price
 
     if not title:
         q = r"[\x22\x27]"
@@ -137,6 +137,8 @@ def parse_gato_arcano_product_html(html_text: str) -> dict[str, Any]:
             if (v := _parse_clp_price(_html.unescape(re.sub(r"<[^>]+>", " ", raw_bdi)))) is not None
         ]
         if prices:
-            price = min(prices)
+            plausible = [p for p in prices if p >= 5000]
+            price = min(plausible) if plausible else prices[0]
 
     return {"title": title, "price": price}
+

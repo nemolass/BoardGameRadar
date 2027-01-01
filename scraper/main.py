@@ -118,7 +118,74 @@ def detect_catalog_type(slug: str, title: str = "") -> str:
     return "tcg" if _TCG_SLUG_RE.search(haystack) else "board_game"
 
 
-def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], title: str, language: str, price: float) -> dict:
+_MIN_PRICE_BY_CATALOG = {
+    "board_game": 5000.0,
+    "tcg": 100.0,
+}
+
+
+def is_price_plausible(
+    price: float,
+    catalog_type: str,
+    *,
+    historical_low: float | None = None,
+    previous_listing_price: float | None = None,
+    min_ratio_vs_anchor: float = 0.35,
+    max_ratio_vs_anchor: float = 5.0,
+) -> tuple[bool, str]:
+    min_floor = _MIN_PRICE_BY_CATALOG.get(catalog_type, 1000.0)
+    if price < min_floor:
+        return False, f"below_floor_{min_floor:g}"
+
+    anchors = [v for v in (historical_low, previous_listing_price) if v is not None and v > 0]
+    if not anchors:
+        return True, "no_baseline"
+
+    if (
+        previous_listing_price is not None
+        and previous_listing_price > 0
+        and historical_low is not None
+        and historical_low < previous_listing_price * 0.35
+    ):
+        anchor = previous_listing_price
+    else:
+        anchor = max(anchors)
+
+    if price < anchor * min_ratio_vs_anchor:
+        return False, f"drop_vs_anchor({price:g}<{anchor * min_ratio_vs_anchor:g})"
+    if price > anchor * max_ratio_vs_anchor:
+        return False, f"spike_vs_anchor({price:g}>{anchor * max_ratio_vs_anchor:g})"
+    return True, "ok"
+
+
+def fetch_store_listing_prices(
+    client: httpx.Client,
+    base_url: str,
+    headers: dict[str, str],
+    store_id: str,
+) -> dict[str, float]:
+    read_headers = {"apikey": headers["apikey"], "Authorization": headers["Authorization"]}
+    res = request_with_retry(
+        client,
+        "GET",
+        f"{base_url}/rest/v1/listings?store_id=eq.{store_id}&select=product_url,current_price",
+        headers=read_headers,
+    )
+    res.raise_for_status()
+    out: dict[str, float] = {}
+    for row in res.json() or []:
+        url = row.get("product_url")
+        val = row.get("current_price")
+        if url and val is not None:
+            try:
+                fval = float(val)
+                if fval > 0:
+                    out[url] = fval
+            except (TypeError, ValueError):
+                continue
+    return out
+
+def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], title: str, language: str, price: float, *, allow_update_low: bool = True) -> dict:
     clean_title = html.unescape(title or "")
     slug = normalize_canonical_slug(clean_title)
     catalog_type = detect_catalog_type(slug, clean_title)
@@ -127,7 +194,7 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
     cached = GAME_CACHE.get(slug)
     if cached is not None:
         low = cached.get("all_time_low_price")
-        if price > 0 and (low is None or price < float(low)):
+        if allow_update_low and price > 0 and (low is None or price < float(low)):
             request_with_retry(
                 client,
                 "PATCH",
@@ -149,7 +216,7 @@ def upsert_game(client: httpx.Client, base_url: str, headers: dict[str, str], ti
     if rows:
         game = rows[0]
         low = game.get("all_time_low_price")
-        if price > 0 and (low is None or price < float(low)):
+        if allow_update_low and price > 0 and (low is None or price < float(low)):
             request_with_retry(
                 client,
                 "PATCH",
@@ -268,6 +335,13 @@ def main() -> None:
 
             print(f"[OK] {store['name']} ({platform}): {len(items)} productos", flush=True)
 
+            try:
+                prev_prices = fetch_store_listing_prices(client, supabase_url, headers, store["id"])
+            except Exception as exc:
+                prev_prices = {}
+                print(f"[WARN] {store['name']} sin baseline previo de listings: {exc}", flush=True)
+
+            suspect_price_count = 0
             pending_history: list[dict] = []
             history_inserted = 0
             history_skipped = 0
@@ -292,6 +366,32 @@ def main() -> None:
                     no_price_count += 1
                     continue
                 try:
+                    clean_title = html.unescape(item.title or "")
+                    slug = normalize_canonical_slug(clean_title)
+                    catalog_type = detect_catalog_type(slug, clean_title)
+                    prev_price = prev_prices.get(item.product_url)
+                    cached_game = GAME_CACHE.get(slug)
+                    known_low = cached_game.get("all_time_low_price") if cached_game else None
+                    try:
+                        known_low_f = float(known_low) if known_low is not None else None
+                    except (TypeError, ValueError):
+                        known_low_f = None
+                
+                    ok_price, reason = is_price_plausible(
+                        float(item.price),
+                        catalog_type,
+                        historical_low=known_low_f,
+                        previous_listing_price=prev_price,
+                    )
+                    if not ok_price:
+                        suspect_price_count += 1
+                        if suspect_price_count <= 10:
+                            print(
+                                f"[SUSPECT_PRICE] {store['name']} | {clean_title} | price={item.price} | prev={prev_price} | low={known_low_f} | reason={reason}",
+                                flush=True,
+                            )
+                        continue
+                
                     game = upsert_game(client, supabase_url, headers, item.title, item.language, item.price)
                     pct, tier = classify_deal(item.price, game.get("all_time_low_price"))
                     is_preorder_clean = bool(item.is_preorder) if item.is_preorder is not None else False
@@ -364,7 +464,7 @@ def main() -> None:
             elapsed = time.monotonic() - t0
             msg = (
                 f"[SUMMARY] {store['name']} ({elapsed:.1f}s): "
-                f"fetched={len(items)} fallback_priced={fallback_priced} no_price={no_price_count} price_history_ok={history_inserted} skipped={history_skipped} listings_err={listings_failed}"
+                f"fetched={len(items)} fallback_priced={fallback_priced} no_price={no_price_count} suspect_price={suspect_price_count} price_history_ok={history_inserted} skipped={history_skipped} listings_err={listings_failed}"
             )
             if last_history_err:
                 msg += f" last_err={last_history_err}"
@@ -373,4 +473,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
